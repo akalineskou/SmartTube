@@ -74,6 +74,18 @@ public class BackupAndRestoreManager implements MotherActivity.OnPermissions {
             dataDir.mkdirs();
         }
 
+        addBackupDirs(dataDir);
+
+        if (Utils.PACKAGE_NAME_SMARTTUBE_FDROID.equals(mContext.getPackageName())) {
+            File stableDataDir = getStableBackupDataDir(
+                    FileHelpers.getExternalMediaDirectory(mContext), mContext.getPackageName());
+            if (stableDataDir != null) {
+                addBackupDirs(stableDataDir);
+            }
+        }
+    }
+
+    private void addBackupDirs(File dataDir) {
         File[] appDirs = dataDir.listFiles();
 
         if (appDirs == null) {
@@ -87,6 +99,17 @@ public class BackupAndRestoreManager implements MotherActivity.OnPermissions {
                 mBackupDirs.add(backupDir);
             }
         }
+    }
+
+    static File getStableBackupDataDir(File appMediaDir, String packageName) {
+        if (appMediaDir == null || !Utils.PACKAGE_NAME_SMARTTUBE_FDROID.equals(packageName)) {
+            return null;
+        }
+
+        File mediaRoot = appMediaDir.getParentFile();
+        return mediaRoot != null
+                ? new File(new File(mediaRoot, Utils.PACKAGE_NAME_SMARTTUBE_STABLE), "data")
+                : null;
     }
 
     private File createBackupDir(File appDir) {

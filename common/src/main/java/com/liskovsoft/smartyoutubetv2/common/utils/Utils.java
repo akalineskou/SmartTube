@@ -109,12 +109,14 @@ import okhttp3.Request;
 import okhttp3.Response;
 
 public class Utils {
+    public static final String PACKAGE_NAME_SMARTTUBE_STABLE = "org.smarttube.stable";
+    public static final String PACKAGE_NAME_SMARTTUBE_FDROID = "app.smarttube.fdroid";
     public static final String[] KNOWN_PACKAGES = {
             "com.liskovsoft.smarttubetv.beta",
             "com.teamsmart.videomanager.tv",
             "org.smarttube.beta",
-            "org.smarttube.stable",
-            "app.smarttube.fdroid",
+            PACKAGE_NAME_SMARTTUBE_STABLE,
+            PACKAGE_NAME_SMARTTUBE_FDROID,
     };
     public static final String[] BACKUP_PREFS = {
             "yt_service_prefs.xml",
