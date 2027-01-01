@@ -5,7 +5,11 @@ import android.net.Uri;
 import android.os.Build.VERSION;
 
 import androidx.annotation.NonNull;
+import androidx.work.Constraints;
+import androidx.work.ExistingWorkPolicy;
 import androidx.work.ExistingPeriodicWorkPolicy;
+import androidx.work.NetworkType;
+import androidx.work.OneTimeWorkRequest;
 import androidx.work.PeriodicWorkRequest;
 import com.liskovsoft.leanbackassistant.utils.SafeWorkManager;
 import androidx.work.Worker;
@@ -19,6 +23,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.BackupSetti
 import com.liskovsoft.smartyoutubetv2.common.prefs.GeneralData;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.TimeUnit;
 
 import io.reactivex.android.schedulers.AndroidSchedulers;
@@ -37,6 +42,7 @@ import io.reactivex.schedulers.Schedulers;
 public class GDriveBackupWorker extends Worker {
     private static final String TAG = GDriveBackupWorker.class.getSimpleName();
     private static final String WORK_NAME = TAG;
+    private static final String CHANGE_BACKUP_WORK_NAME = WORK_NAME + "_changes";
     private static final String BLOCKED_FILE_NAME = "blocked";
     private static Disposable sAction;
     private final GDriveBackupManager mTask;
@@ -53,6 +59,25 @@ public class GDriveBackupWorker extends Worker {
         } else {
             cancel(context);
         }
+    }
+
+    public static void requestBackup(Context context) {
+        if (VERSION.SDK_INT < 23 || GeneralData.instance(context).getGDriveBackupFreqDays() <= 0) {
+            return;
+        }
+
+        Constraints constraints = new Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build();
+        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(GDriveBackupWorker.class)
+                .setConstraints(constraints)
+                .addTag(CHANGE_BACKUP_WORK_NAME)
+                .build();
+
+        SafeWorkManager.getInstance(context).enqueueUniqueWork(
+                CHANGE_BACKUP_WORK_NAME,
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
+                request);
     }
 
     private static void scheduleReal(Context context) {
@@ -94,6 +119,7 @@ public class GDriveBackupWorker extends Worker {
                 }, () -> {
                     // then run schedule
                     scheduleReal(context);
+                    requestBackup(context);
                 });
     }
 
@@ -108,6 +134,7 @@ public class GDriveBackupWorker extends Worker {
 
         SafeWorkManager workManager = SafeWorkManager.getInstance(context);
         workManager.cancelUniqueWork(WORK_NAME);
+        workManager.cancelUniqueWork(CHANGE_BACKUP_WORK_NAME);
     }
 
     @NonNull
@@ -119,34 +146,52 @@ public class GDriveBackupWorker extends Worker {
 
         Log.d(TAG, "Starting worker %s...", this);
 
-        checkedRunBackup();
-
-        return Result.success();
+        return checkedRunBackup();
     }
 
     private void runBackup() {
-        mTask.backupBlocking();
-        GDriveBackupManager.unhold();
+        try {
+            mTask.backupBlocking();
+        } finally {
+            GDriveBackupManager.unhold();
+        }
     }
 
-    private void checkedRunBackup() {
+    private Result checkedRunBackup() {
         // get local id
         String id = Utils.getUniqueId(getApplicationContext());
 
         // get backup path
         String backupDir = GDriveBackupManager.instance(getApplicationContext()).getBackupDir();
+        AtomicBoolean markerFound = new AtomicBoolean();
+        AtomicBoolean shouldRetry = new AtomicBoolean();
 
         // get id form gdrive
         DriveService.getFile(Uri.parse(String.format("%s/%s", backupDir, BLOCKED_FILE_NAME)))
                 .blockingSubscribe(inputStream -> {
+                    markerFound.set(true);
                     // if id match run work as usual
                     String actualId = Helpers.toString(inputStream);
                     if (Helpers.equals(id, actualId)) {
-                        runBackup();
+                        try {
+                            runBackup();
+                        } catch (RuntimeException error) {
+                            Log.e(TAG, "Google Drive backup failed", error);
+                            shouldRetry.set(true);
+                        }
                     } else {
                         // if id not found then disable auto backup in settings
                         GeneralData.instance(getApplicationContext()).setGDriveBackupFreqDays(-1);
                     }
-                }, error -> Log.e(TAG, error.getMessage()));
+                }, error -> {
+                    Log.e(TAG, error.getMessage());
+                    shouldRetry.set(true);
+                });
+
+        if (!markerFound.get() && !shouldRetry.get()) {
+            shouldRetry.set(true);
+        }
+
+        return shouldRetry.get() ? Result.retry() : Result.success();
     }
 }
